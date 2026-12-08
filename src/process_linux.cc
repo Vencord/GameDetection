@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <cctype>
 #include <cstdlib>
 
@@ -11,9 +12,10 @@
 
 namespace {
 
-std::string readLink(int proc, const std::string& path) {
+std::string readLink(int proc, const std::string& path, int* error = nullptr) {
     char buffer[PATH_MAX];
     ssize_t size = readlinkat(proc, path.c_str(), buffer, sizeof(buffer));
+    if (size < 0 && error) *error = errno;
     return size > 0 ? std::string(buffer, size) : std::string();
 }
 
@@ -113,8 +115,22 @@ std::vector<Process> listProcesses(const Database& db) {
         std::string pid = entry->d_name;
         uint32_t pidNumber = std::strtoul(pid.c_str(), nullptr, 10);
 
-        std::string exe = readLink(proc, pid + "/exe");
-        if (exe.empty()) continue;
+        int exeError = 0;
+        std::string exe = readLink(proc, pid + "/exe", &exeError);
+        if (exe.empty()) {
+            if (exeError != EACCES && exeError != EPERM) continue;
+
+            // Protected Wine processes can still report their Windows executable in argv[0].
+            std::vector<std::string> argv = readArgv(proc, pid);
+            if (argv.empty()) continue;
+
+            std::string path = normalizePath(argv.front());
+            bool windowsExe = path.size() > 7 && path[0] >= 'a' && path[0] <= 'z' &&
+                              path.substr(1, 2) == ":/" && path.ends_with(".exe");
+            if (windowsExe && !isWineSystemPath(path) && db.isCandidate(path, true))
+                processes.push_back({pidNumber, std::move(path), joinArgs(argv, 1), true});
+            continue;
+        }
         if (exe.ends_with(" (deleted)")) exe.resize(exe.size() - 10);
 
         std::string exePath = normalizePath(exe);
