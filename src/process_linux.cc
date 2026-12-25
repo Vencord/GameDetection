@@ -85,6 +85,7 @@ std::string_view getSteamAppId(const std::vector<std::string>& argv, size_t& com
             commandIndex = i + 1;
             return commandIndex < argv.size() ? appId : std::string_view();
         }
+        if (argv[i] == "Install=1") return {};
         if (argv[i].starts_with(prefix)) appId = std::string_view(argv[i]).substr(prefix.size());
     }
     return {};
